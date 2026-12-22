@@ -1,0 +1,232 @@
+# Moscow's process and service dialog. The list is a display of a snapshot;
+# actions use the task ID or service name stored in that snapshot.
+$once
+
+km_tasks_set_status(r): text [
+    set(status): km_tasks_status?
+    settext(r): status text
+]
+
+km_tasks_selection(r): [
+    set(r): null
+    set(list): km_tasks_list?
+    set(rows): km_tasks_rows?
+    getindex(index): list
+    len(n): rows
+    if(_): {index >= 0 && index < n} [ at(r): rows index ]
+]
+
+km_tasks_line(r): row services [
+    if(_): services [
+        at(name): row 0
+        at(id): row 1
+        if(_): {id < 0} [ concat(r): name "    Stopped" ]
+        else(_): [
+            str_from_int(pid): id
+            concat(r): name "    Running    PID " pid
+        ]
+    ]
+    else(_): [
+        at(id): row 0
+        at(name): row 1
+        at(state): row 2
+        at(ms): row 3
+        at(kib): row 4
+        # Pipes delimit native list rows; a program's name is display text.
+        re_replace(name): "[|\r\n]" name " "
+        str_from_int(pid): id
+        str_from_int(cpu): ms
+        str_from_int(mem): kib
+        concat(r): "PID " pid "    " name "    " state "    " cpu " ms    " mem " KiB"
+    ]
+]
+
+km_tasks_refresh(r): services keep_selection [
+    set(list): km_tasks_list?
+    set(old_key): null
+    if(_): keep_selection [
+        km_tasks_selection(old):
+        if(_): {old != null} [ at(old_key): old 0 ]
+    ]
+    if(_): services [
+        service_list(rows):
+        set(title): "Services"
+        set(empty): "No installed services"
+    ]
+    else(_): [
+        task_list(rows):
+        set(title): "Processes"
+        set(empty): "No running processes"
+    ]
+    set(km_tasks_services): services!
+    set(km_tasks_rows): rows!
+    set(header): km_tasks_header?
+    settext(_): header title
+    len(n): rows
+    if(_): {n = 0} [
+        settext(r): list empty
+        return(r): r
+    ]
+    set(text): ""
+    set(selected): -1
+    set(i): 0
+    while(_): {i < n} [
+        at(row): rows i
+        at(key): row 0
+        if(_): {key = old_key} [ set(selected): i ]
+        km_tasks_line(line): row services
+        if(_): {i > 0} [ concat(text): text "|" ]
+        concat(text): text line
+        add(i): i 1
+    ]
+    settext(_): list text
+    if(_): {selected >= 0} [ setindex(_): list selected ]
+    setfocus(r): list
+]
+
+km_tasks_close(r): [
+    set(r): 0
+    set(window): km_tasks_window?
+    if(_): {window = null} [ return(r): r ]
+    set(km_tasks_window): null!
+    destroy(r): window
+]
+
+# Called with the desktop's UI lock already held.
+km_tasks_open(r): [
+    set(r): 0
+    km_moscow(moscow):
+    if(_): {moscow = false} [ return(r): r ]
+    km_close_popup(_):
+    set(window): km_tasks_window?
+    if(_): {window != null} [
+        km_tasks_refresh(_): km_tasks_services? true
+        show(r): window
+        return(r): r
+    ]
+    # The native constructor keeps the UI lock held while building the dialog.
+    petersburg_create_window(window): "Task Manager" 680 430
+    typeof(kind): window
+    if(_): {kind != "integer"} [ return(r): r ]
+    set(km_tasks_window): window!
+    toolbar(tabs): window
+    button(processes): tabs "Processes"
+    button(services): tabs "Services"
+    label(header): window "Processes"
+    listbox(list): window ""
+    pack(_): list true
+    label(status): window "Select a process or service to manage."
+    toolbar(actions): window
+    button(refresh): actions "Refresh"
+    button(stop): actions "Stop"
+    button(restart): actions "Restart"
+    button(close): actions "Close"
+    set(km_tasks_header): header!
+    set(km_tasks_list): list!
+    set(km_tasks_status): status!
+    on(_): processes "click" "km_tasks_processes_clicked"
+    on(_): services "click" "km_tasks_services_clicked"
+    on(_): refresh "click" "km_tasks_refresh_clicked"
+    on(_): stop "click" "km_tasks_stop_clicked"
+    on(_): restart "click" "km_tasks_restart_clicked"
+    on(_): close "click" "km_tasks_close_clicked"
+    on(_): window "close" "km_tasks_close_clicked"
+    on(_): window "key" "km_tasks_key"
+    km_tasks_refresh(_): false false
+    show(r): window
+]
+
+km_tasks_view(r): services [
+    uilock(_):
+    set(window): km_tasks_window?
+    if(_): {window != null} [
+        km_tasks_refresh(_): services false
+        km_tasks_set_status(_): "Select a process or service to manage."
+    ]
+    uiunlock(r):
+]
+
+km_tasks_processes_clicked(r): widget [
+    km_tasks_view(r): false
+]
+
+km_tasks_services_clicked(r): widget [
+    km_tasks_view(r): true
+]
+
+km_tasks_refresh_clicked(r): widget [
+    uilock(_):
+    set(window): km_tasks_window?
+    if(_): {window != null} [
+        km_tasks_refresh(_): km_tasks_services? true
+        km_tasks_set_status(_): "List refreshed."
+    ]
+    uiunlock(r):
+]
+
+km_tasks_close_clicked(r): widget [
+    uilock(_):
+    km_tasks_close(_):
+    uiunlock(r):
+]
+
+km_tasks_key(r): window key [
+    set(r): 0
+    if(_): {key = KM_KEY_ESCAPE} [ km_tasks_close_clicked(r): window ]
+    elif(_): {key = KM_KEY_F5} [ km_tasks_refresh_clicked(r): window ]
+    elif(_): {key = KM_KEY_TAB} [
+        set(services): km_tasks_services?
+        km_tasks_view(r): {services = false}
+    ]
+]
+
+km_tasks_apply(r): row action services [
+    if(_): services [
+        at(name): row 0
+        concat(command): name " " action
+        daemon(status): command
+    ]
+    else(_): [
+        at(id): row 0
+        at(name): row 1
+        at(allowed): row 5
+        at(restartable): row 6
+        if(_): {allowed = false} [
+            return(r): "This process is protected. Manage daemons in Services."
+        ]
+        if(_): {action = "restart" && restartable = false} [
+            return(r): "This process has no recorded launch to restart."
+        ]
+        task_control(status): id action
+    ]
+    if(_): {status < 0} [ concat(r): "Could not " action " " name "." ]
+    elif(_): {action = "stop"} [ concat(r): "Stopped " name "." ]
+    else(_): [
+        str_from_int(pid): status
+        concat(r): "Restarted " name " (PID " pid ")."
+    ]
+]
+
+km_tasks_action(r): action [
+    uilock(_):
+    set(window): km_tasks_window?
+    if(_): {window != null} [
+        km_tasks_selection(row):
+        if(_): {row = null} [ km_tasks_set_status(_): "Select a row first." ]
+        else(_): [
+            set(services): km_tasks_services?
+            km_tasks_apply(status): row action services
+            km_tasks_refresh(_): services true
+            km_tasks_set_status(_): status
+        ]
+    ]
+    uiunlock(r):
+]
+
+km_tasks_stop_clicked(r): widget [
+    km_tasks_action(r): "stop"
+]
+
+km_tasks_restart_clicked(r): widget [
+    km_tasks_action(r): "restart"
+]
